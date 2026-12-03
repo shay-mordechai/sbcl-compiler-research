@@ -1,7 +1,7 @@
 # Architectural Security Analysis: SBCL Compile-Time Trust Boundary
 
 **Tracking:** CERT-IL Ref #11265 | MITRE CVE Request ID: 1977672 (`CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`)  
-**Status:** Reconciled — No SBCL Compiler Vulnerabilities Found; CVE Withdrawal Pending Prior to Publication  
+**Status:** Reconciled — No SBCL Compiler Vulnerabilities Found; CVE Withdrawal Submitted Prior to Publication  
 **Audit Report:** [`docs/CVE_EVIDENCE_RECONCILIATION.md`](docs/CVE_EVIDENCE_RECONCILIATION.md)  
 **Principle:** Trust but Verify
 
@@ -17,7 +17,7 @@ This repository documents a security research investigation into the Steel Bank 
   2. **Fuzzing Crash Claims (`CVE-2026-140755`, `CVE-2026-140756`):** Code review of `fuzzer/harness.py` revealed a crash-oracle defect that misclassified handled Lisp conditions (`exit code 1`) as native memory or stack crashes. All preserved repository test cases produce zero native crashes.
   3. **Upstream Commits:** Forensic review confirmed that early-2026 commits in `cell.lisp`, `tls.lisp`, and `macros.lisp` addressed separate runtime stability, thread-safety, and independent bug reports (e.g., Eric Marsden, `lp#1490345`), not silent security patches for this research.
 
-**Conclusion:** None of the preserved artifacts in this repository represent security vulnerabilities in SBCL. Withdrawal of all three reserved CVE IDs is pending prior to publication (see [`docs/CVE_EVIDENCE_RECONCILIATION.md`](docs/CVE_EVIDENCE_RECONCILIATION.md)).
+**Conclusion:** None of the preserved artifacts in this repository represent security vulnerabilities in SBCL. Withdrawal of all three reserved CVE IDs has been submitted prior to publication (see [`docs/CVE_EVIDENCE_RECONCILIATION.md`](docs/CVE_EVIDENCE_RECONCILIATION.md)).
 
 ---
 
