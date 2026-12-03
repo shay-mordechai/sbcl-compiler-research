@@ -1,128 +1,95 @@
-# Architectural Security Analysis: SBCL Compiler Trust Boundary
-**Tracking:** CERT-IL Ref #11265 | MITRE CVE Request ID: 1977672
+# Architectural Security Analysis: SBCL Compile-Time Trust Boundary
+
+**Tracking:** CERT-IL Ref #11265 | MITRE CVE Request ID: 1977672 (`CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`)  
+**Status:** Reconciled — No SBCL Compiler Vulnerabilities Found; CVE Withdrawal Pending Prior to Publication  
+**Audit Report:** [`docs/CVE_EVIDENCE_RECONCILIATION.md`](docs/CVE_EVIDENCE_RECONCILIATION.md)  
 **Principle:** Trust but Verify
 
 ---
 
 ## 1. Executive Summary
 
-This repository documents a security research investigation into the Steel Bank Common Lisp (SBCL) macro expansion phase, following the principle of responsible disclosure and differential verification.
+This repository documents a security research investigation into the Steel Bank Common Lisp (SBCL) macro expansion phase, including a full pre-publication self-audit.
 
-**Initial Hypothesis:** Three semantic mechanisms appeared to bypass lexical scope isolation during macro expansion—Dynamic Binding Modification, Symbol Table Pollution, and Namespace Confusion. Coupled with suspicious upstream commits, this initially resembled a classic Zero-Day vulnerability accompanied by a Silent Patch.
+* **Initial Hypothesis (2025–Early 2026):** Three compile-time mechanisms (`proclaim`, `intern`/`plist`, and `make-package`/`shadow`) appeared to bypass lexical scope isolation, and two fuzzing test cases appeared to trigger compiler crashes.
+* **Verification Verdict (June & December 2026):**
+  1. **Macro Scope Behavior (`CVE-2026-140757`):** Differential testing across **SBCL 1.4.3**, **SBCL 2.3.2**, **SBCL 2.5.9**, and **SBCL 2.6.10** produced identical results. All three compile-time mechanisms conform to ANSI Common Lisp semantics, where macro functions execute during compilation inside the host Lisp image without a security sandbox.
+  2. **Fuzzing Crash Claims (`CVE-2026-140755`, `CVE-2026-140756`):** Code review of `fuzzer/harness.py` revealed a crash-oracle defect that misclassified handled Lisp conditions (`exit code 1`) as native memory or stack crashes. All preserved repository test cases produce zero native crashes.
+  3. **Upstream Commits:** Forensic review confirmed that early-2026 commits in `cell.lisp`, `tls.lisp`, and `macros.lisp` addressed separate runtime stability, thread-safety, and independent bug reports (e.g., Eric Marsden, `lp#1490345`), not silent security patches for this research.
 
-**Differential Testing Verdict:** Applying a strict "Trust but Verify" methodology, all three Proofs-of-Concept were tested against a legacy baseline (SBCL 1.4.3) and a modern release (SBCL 2.5.9+). The PoCs produced **identical behavior on both versions**. 
-
-**Conclusion:** The behaviors conform to the ANSI Common Lisp specification. Macros are implicitly trusted code permitted to execute `proclaim`, `intern`, and `shadow` at compile-time. As demonstrated by our differential analysis, the upstream patches addressed separate runtime stability and concurrency issues—not macro-level security sandboxing.
-
----
-
-## 2. The Finding: When Lexical Scope Is Not a Security Boundary
-
-The core discovery of this research is that Common Lisp provides **no security boundary** between project source code and macro code executing at compile-time. 
-
-From the perspective of a developer coming from languages with a more conservative compilation model (e.g., Java, C#, Rust), this behavior can create a false sense of security regarding isolation boundaries during the Build phase. While the behavior is by design, it demonstrates how compile-time code execution creates an attack surface overlooked in traditional security models.
-
-**Modern Threat Model: Compile-Time Supply Chain Poisoning**
-In CI/CD environments, a developer importing a third-party library implicitly trusts every macro it defines to run with full compiler access. A poisoned macro can:
-1. Influence the compilation environment to alter symbol behaviors.
-2. Exfiltrate local compilation data (e.g., hardcoded API keys) during the build phase.
-3. Leave absolutely no trace in the final compiled binary.
-
-This vector is entirely invisible to standard runtime security tools (DAST/RASP), as the exploit concludes in the pipeline before deployment. 
+**Conclusion:** None of the preserved artifacts in this repository represent security vulnerabilities in SBCL. Withdrawal of all three reserved CVE IDs is pending prior to publication (see [`docs/CVE_EVIDENCE_RECONCILIATION.md`](docs/CVE_EVIDENCE_RECONCILIATION.md)).
 
 ---
 
-## 3. Mechanisms & Proof of Concept (PoC)
+## 2. Architectural Takeaway: Lexical Scope Is Not a Security Sandbox
 
-The `differential_verification` directory contains the evaluation artifacts demonstrating the three mechanisms:
+Common Lisp provides **no security sandbox** between application source code and macro functions executing at compile time.
 
-1. **Dynamic Binding Modification:** Using `(proclaim '(special ,target))` inside a macro to alter the symbol's metadata globally, changing how the compiler resolves the symbol.
-2. **Global Symbol Table Pollution:** Using `intern` to acquire a global pointer to a local variable's symbol object and mutating its Property List (`plist`).
-3. **Cross-Package Namespace Confusion:** Using `make-package` and `shadow` to alter the Package Namespace in a way that contradicts intuitive scope assumptions during compile-time symbol resolution.
+For engineers accustomed to stricter build isolation models, this can create unexpected supply-chain risk when compiling untrusted third-party Lisp libraries in CI/CD pipelines. Because macros execute arbitrary Lisp code inside the compiler process during `compile-file` or `load`, a malicious third-party macro can modify compilation state or interact with the host build environment without necessarily leaving suspicious logic in the resulting binary.
+
+*(Note: The PoCs in this repository demonstrate compile-time scope and namespace manipulation only; they do not contain a secret-exfiltration payload.)*
 
 ---
 
-## 4. Documentation & Archive Search Methodology (Empirical Evidence)
+## 3. Mechanisms Examined (Covered by Retraction)
 
-To verify whether this risk boundary was previously analyzed or documented, an empirical audit was conducted across SBCL's official documentation and development mailing lists. The absence of documentation regarding macro-driven environment poisoning confirms a industry-wide "Failure to Warn."
+All three mechanisms demonstrated under `differential_verification/` and `test_cases/` reflect intended ANSI Common Lisp behavior and are included in the CVE withdrawal:
 
-### A. Official Manual Audit
-Queries against the official SBCL manual verified that keywords linking macro execution to security boundaries or environmental poisoning are entirely absent:
+1. **Dynamic Binding Modification (`proclaim`):** Executing `(proclaim '(special ,target))` inside a macro updates the symbol's global proclamation during compilation.
+2. **Global Symbol Table Mutation (`intern` / `plist`):** Calling `intern` resolves the symbol object and allows mutating its property list (`plist`).
+3. **Package Namespace Manipulation (`make-package` / `shadow`):** Dynamically altering package visibility during macro expansion changes how subsequent symbols are read and resolved.
+
+---
+
+## 4. Documentation & Archive Search Notes
+
+As part of background research, basic keyword checks were run against the SBCL manual index and the `sbcl-devel` SourceForge archive to look for explicit CI/CD supply-chain guidance regarding untrusted compile-time macros:
+
 ```bash
 curl -s "[https://www.sbcl.org/manual/](https://www.sbcl.org/manual/)" | grep -i "macro.*trust\|trust.*macro\|macro.*security\|compile.*time.*code"
 
 ```
 
-*Verdict:* Zero matches found regarding macro security contexts or compilation poisoning threat boundaries.
-
-### B. Developer Mailing List Archive Search (`sbcl-devel`)
-
-A forensic search on the SourceForge public mail archives for the structural interactions between `proclaim` and lexical isolation boundaries yielded no prior security discussion:
-
 ```bash
-curl "[https://sourceforge.net/p/sbcl/mailman/search/?q=proclaim+lexical+scope&mail_list=sbcl-devel](https://sourceforge.net/p/sbcl/mailman/search/?q=proclaim+lexical+scope&mail_list=sbcl-devel)"
+curl -s "[https://sourceforge.net/p/sbcl/mailman/search/?q=proclaim+lexical+scope&mail_list=sbcl-devel](https://sourceforge.net/p/sbcl/mailman/search/?q=proclaim+lexical+scope&mail_list=sbcl-devel)"
 
 ```
 
-*Results Breakdown:*
-
-* Found standard design discussions regarding REPL behavior (e.g., *Top-level setf = REPL-lexical variables*).
-* Found historic build failures related to flags (e.g., *Bug#273606: sbcl: (proclaim '(optimize (debug 3)))*).
-* **Zero results** documented or analyzed macro expansion as an AppSec/Supply Chain threat vector.
+*Note:* These narrow keyword queries returned no dedicated CI/CD threat-modeling sections for untrusted macros (only standard REPL and flag discussions). Absence of matches from basic keyword searches does not imply lack of community awareness that Common Lisp macros execute arbitrary code at compile time.
 
 ---
 
-## 5. Technical Analysis of Upstream Commits
+## 5. Technical Review of Upstream Commits
 
-While differential testing proved that upstream modifications did not alter macro-level scope behaviors, our forensic audit of the Git differentials (`evidence_artifacts`) explains what these hotfixes actually resolved:
+Differential testing confirmed that upstream commits did not change macro-level scoping behavior. Review of `differential_verification/evidence_artifacts/` and `differential_verification/upstream_source_review/` clarified their actual purpose:
 
-### A. Thread-Safety & Mutation Restrictions (`src/compiler/x86-64/cell.lisp`)
-
-Upstream commits aggressively locked down the virtual operations (`VOPs`) for global cell mutations (`dynbind`, `unbind`, and `%cas-symbol-global-value`). The hotfix wraps these global state modifications inside a `pseudo-atomic` block and forces an `emit-symbol-write-barrier`:
-
-```lisp
-(pseudo-atomic (:elide-if #+immobile-space
-                          (not (symbol-set-barrier-p symbol value-ref))
-                          #-immobile-space t)
-  (emit-symbol-write-barrier vop symbol temp value-ref)
-  (storew val symbol symbol-value-slot other-pointer-lowtag))
-
-```
-
-**Analysis:** This mechanism prevents asynchronous thread interrupts or concurrent garbage collection passes from corrupting global symbol metadata during execution. It ensures internal synchronization (correctness) rather than macro isolation.
-
-### B. Thread-Local Storage Indirection (`src/compiler/x86-64/tls.lisp`)
-
-The introduction of the `#+tls-load-indirect` architecture overhauled how dynamic variables resolve through fixed TLS offsets. Instead of direct mapping, the runtime now routes bindings through a map and catches invalid dereferences via a trap handler (`handle_tls_deref_trap` in `x86-64-arch.c`):
-
-```assembly
-(inst shr :dword scratch-reg 1)
-(inst mov (ea -4 rbx-tn scratch-reg) symbol)
-
-```
-
-**Analysis:** This indirection stabilizes parallel runtime lookups across environments, removing thread-local memory collisions during severe state changes.
+* **Thread-Safety (`src/compiler/x86-64/cell.lisp`):** Wrapping `dynbind`, `unbind`, and `%cas-symbol-global-value` in `pseudo-atomic` with `emit-symbol-write-barrier` ensures concurrency and GC correctness, not macro sandboxing.
+* **TLS Indirection (`src/compiler/x86-64/tls.lisp`):** The `#+tls-load-indirect` refactor and `handle_tls_deref_trap` improve runtime Thread-Local Storage handling, not lexical-scope security enforcement.
+* **Constant Folding & Declarations (`src/compiler/macros.lisp`, `src/compiler/ir1tran.lisp`):** Independent fixes attributed upstream (e.g., commit `08ef974aa4f` reported by Eric Marsden; commit `45265d0aa46` fixing `lp#1490345`).
 
 ---
 
-## 6. Disclosure Timeline
+## 6. Timeline
 
 | Date | Event |
 | --- | --- |
 | Aug 4, 2025 | Initial report submitted to CERT-IL (#11265) |
-| Dec 17, 2025 | Full technical report + PoCs submitted |
-| Jan 13, 2026 | CVE Request initiated via MITRE (ID: 1977672) |
+| Dec 17, 2025 | Full technical report and PoCs delivered to CERT-IL |
+| Jan 13, 2026 | CVE request submitted to MITRE (Request ID: 1977672) |
 | Feb 9, 2026 | CERT-IL confirms coordination |
-| Feb 25 – Mar 13, 2026 | Upstream commits: TLS indirection architecture |
-| Apr 2, 2026 | Direct email to sbcl-bugs mailing list warning of compile-time scope anomalies |
-| Apr 8–10, 2026 | Upstream commits: `dynbind` pseudo-atomic and CAS constraints |
-| May 25, 2026 | Public disclosure after 90-day period |
+| Feb–Apr 2026 | Upstream SBCL concurrency/TLS maintenance commits (verified unrelated) |
+| Apr 2, 2026 | Email sent to `sbcl-bugs` mailing list (placed in moderation queue) |
+| May 25, 2026 | Repository made public; differential testing confirms `SBCL 1.4.3` vs `SBCL 2.5.9` parity |
+| Dec 2, 2026 | MITRE assigns Reserved IDs: `CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757` |
+| Dec 3, 2026 | Pre-publication self-audit completed (`SBCL 2.3.2` & `2.6.10`); crash-oracle defect fixed in `fuzzer/harness.py`; CVE withdrawal pending |
 
 ---
 
 ## 7. Repository Structure
 
-* `evidence_artifacts/`: Upstream patches analyzed during the code-correctness review.
-* `differential_verification/`: Verification scripts and evaluation logs.
-* `vulnerable_baseline/`: Execution traces on legacy SBCL v1.4.3.
-* `patched_version/`: Execution traces on modern SBCL releases.
+* `docs/CVE_EVIDENCE_RECONCILIATION.md` — Authoritative pre-publication audit and retraction record.
+* `docs/Vulnerability_Report.md` — Historical initial report (superseded; see top status banner).
+* `fuzzer/harness.py` — Updated test harness distinguishing native crashes from Lisp errors and harness errors.
+* `differential_verification/vulnerable_baseline/` — Execution trace on legacy `SBCL 1.4.3`.
+* `differential_verification/patched_version/` — Execution trace on `SBCL 2.5.9-1.fc41`.
+* `differential_verification/evidence_artifacts/` — Historical commit review notes (superseded; see top status banner).

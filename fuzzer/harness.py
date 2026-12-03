@@ -39,6 +39,7 @@ class SBCLTestHarness:
         # Create subdirectories for different types of results
         (self.results_dir / "crashes").mkdir(exist_ok=True)
         (self.results_dir / "lisp_errors").mkdir(exist_ok=True)
+        (self.results_dir / "harness_errors").mkdir(exist_ok=True)
         (self.results_dir / "timeouts").mkdir(exist_ok=True)
         (self.results_dir / "successful").mkdir(exist_ok=True)
         (self.results_dir / "logs").mkdir(exist_ok=True)
@@ -62,6 +63,7 @@ class SBCLTestHarness:
             'timeout': timeout,
             'crashed': False,
             'lisp_error': False,
+            'harness_error': False,
             'timed_out': False,
             'return_code': None,
             'stdout': '',
@@ -107,54 +109,57 @@ class SBCLTestHarness:
                 result['return_code'] = -1
 
         except Exception as e:
-            result['crashed'] = True
+            # Record subprocess launch or host OS failures separately from target crashes
+            result['harness_error'] = True
             result['stderr'] = str(e)
-            result['return_code'] = -1
+            result['return_code'] = None
 
         result['execution_time'] = time.time() - start_time
 
-        # Classify execution outcome accurately (avoid misclassifying Lisp errors as native crashes)
-        rc = result['return_code']
-        stderr_lower = (result['stderr'] or '').lower()
+        # Classify execution outcome accurately (avoid misclassifying Lisp or harness errors as crashes)
+        if not result['harness_error'] and not result['timed_out']:
+            rc = result['return_code']
+            stderr_lower = (result['stderr'] or '').lower()
 
-        # On POSIX systems, negative return codes indicate termination by an OS signal
-        fatal_posix_signals = {
-            -signal.SIGSEGV,  # Segmentation fault
-            -signal.SIGABRT,  # Abort signal
-            -signal.SIGBUS,   # Bus error
-            -signal.SIGILL,   # Illegal instruction
-            -signal.SIGFPE,   # Floating-point exception
-        }
+            # On POSIX systems, negative return codes indicate termination by an OS signal
+            fatal_posix_signals = {
+                -signal.SIGSEGV,  # Segmentation fault
+                -signal.SIGABRT,  # Abort signal
+                -signal.SIGBUS,   # Bus error
+                -signal.SIGILL,   # Illegal instruction
+                -signal.SIGFPE,   # Floating-point exception
+            }
 
-        # On Windows, native memory corruption exits with NTSTATUS error codes
-        fatal_windows_codes = {
-            0xC0000005,  # STATUS_ACCESS_VIOLATION
-            0xC00000FD,  # STATUS_STACK_OVERFLOW
-            0xC0000409,  # STATUS_STACK_BUFFER_OVERRUN
-            0xC000001D,  # STATUS_ILLEGAL_INSTRUCTION
-        }
+            # On Windows, native memory corruption exits with NTSTATUS error codes
+            fatal_windows_codes = {
+                0xC0000005,  # STATUS_ACCESS_VIOLATION
+                0xC00000FD,  # STATUS_STACK_OVERFLOW
+                0xC0000409,  # STATUS_STACK_BUFFER_OVERRUN
+                0xC000001D,  # STATUS_ILLEGAL_INSTRUCTION
+            }
 
-        native_crash_indicators = [
-            'segmentation fault',
-            'bus error',
-            'illegal instruction',
-            'fatal error encountered in sbcl',
-            'corruption warning in sbcl',
-            'ldb monitor',
-            'lose(',
-        ]
+            native_crash_indicators = [
+                'segmentation fault',
+                'bus error',
+                'illegal instruction',
+                'fatal error encountered in sbcl',
+                'corruption warning in sbcl',
+                'ldb monitor',
+            ]
 
-        is_fatal_signal = (os.name != 'nt' and rc in fatal_posix_signals)
-        is_fatal_win_exception = (os.name == 'nt' and (rc & 0xFFFFFFFF) in fatal_windows_codes)
-        has_native_indicator = any(ind in stderr_lower for ind in native_crash_indicators)
+            is_fatal_signal = (os.name != 'nt' and rc in fatal_posix_signals)
+            is_fatal_win_exception = (
+                os.name == 'nt' and rc is not None and (rc & 0xFFFFFFFF) in fatal_windows_codes
+            )
+            has_native_indicator = any(ind in stderr_lower for ind in native_crash_indicators)
 
-        if not result['timed_out'] and (is_fatal_signal or is_fatal_win_exception or has_native_indicator):
-            result['crashed'] = True
-            if is_fatal_signal:
-                result['signal'] = -rc
-        elif rc != 0 and not result['timed_out']:
-            # Standard unhandled Common Lisp condition (exit code 1), not native memory corruption
-            result['lisp_error'] = True
+            if is_fatal_signal or is_fatal_win_exception or has_native_indicator:
+                result['crashed'] = True
+                if is_fatal_signal:
+                    result['signal'] = -rc
+            elif rc != 0:
+                # Standard unhandled Common Lisp condition (exit code 1), not native memory corruption
+                result['lisp_error'] = True
 
         return result
 
@@ -171,6 +176,8 @@ class SBCLTestHarness:
         # Determine result category
         if result['crashed']:
             category = "crashes"
+        elif result['harness_error']:
+            category = "harness_errors"
         elif result['timed_out']:
             category = "timeouts"
         elif result['lisp_error']:
@@ -195,6 +202,8 @@ class SBCLTestHarness:
         with open(log_file, 'a', encoding='utf-8') as f:
             if result['crashed']:
                 status = "CRASH"
+            elif result['harness_error']:
+                status = "HARNESS_ERR"
             elif result['timed_out']:
                 status = "TIMEOUT"
             elif result['lisp_error']:
@@ -224,6 +233,7 @@ class SBCLTestHarness:
             'total_tests': len(test_files),
             'passed': 0,
             'lisp_errors': 0,
+            'harness_errors': 0,
             'crashed': 0,
             'timed_out': 0,
             'start_time': time.time(),
@@ -245,6 +255,9 @@ class SBCLTestHarness:
             if result['crashed']:
                 stats['crashed'] += 1
                 print(f"  CRASHED (RC: {result['return_code']})")
+            elif result['harness_error']:
+                stats['harness_errors'] += 1
+                print("  HARNESS ERROR")
             elif result['timed_out']:
                 stats['timed_out'] += 1
                 print("  TIMED OUT")
@@ -258,7 +271,8 @@ class SBCLTestHarness:
             # Progress update
             if (i + 1) % 10 == 0:
                 print(f"Progress: {i + 1}/{len(test_files)} - "
-                      f"Crashed: {stats['crashed']}, Lisp Errors: {stats['lisp_errors']}, Timeouts: {stats['timed_out']}")
+                      f"Crashed: {stats['crashed']}, Lisp Errors: {stats['lisp_errors']}, "
+                      f"Harness Errors: {stats['harness_errors']}, Timeouts: {stats['timed_out']}")
 
         stats['end_time'] = time.time()
 
@@ -281,9 +295,10 @@ class SBCLTestHarness:
 
         total = len(self.test_results)
         crashed = sum(1 for r in self.test_results if r['crashed'])
+        harness_errors = sum(1 for r in self.test_results if r['harness_error'])
         lisp_errors = sum(1 for r in self.test_results if r['lisp_error'])
         timed_out = sum(1 for r in self.test_results if r['timed_out'])
-        passed = total - crashed - lisp_errors - timed_out
+        passed = total - crashed - harness_errors - lisp_errors - timed_out
 
         avg_execution_time = sum(r['execution_time'] for r in self.test_results) / total
 
@@ -294,6 +309,7 @@ SBCL-LISP Test Harness Report
 Total Tests: {total}
 Passed: {passed} ({passed/total*100:.1f}%)
 Lisp Errors (Handled): {lisp_errors} ({lisp_errors/total*100:.1f}%)
+Harness Errors: {harness_errors} ({harness_errors/total*100:.1f}%)
 Native Crashes: {crashed} ({crashed/total*100:.1f}%)
 Timed Out: {timed_out} ({timed_out/total*100:.1f}%)
 
