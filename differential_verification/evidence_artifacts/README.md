@@ -1,3 +1,5 @@
+> **SUPERSEDED / RECONCILED (December 3, 2026):** Further forensic verification established that the upstream commits analyzed below were independent fixes (e.g., `08ef974aa4f` was reported by Eric Marsden and `45265d0aa46` resolved `lp#1490345`), and that the three associated reserved CVE IDs (`CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`) were false positives / intended ANSI behavior. All three IDs were withdrawn prior to publication. See [`../../docs/CVE_EVIDENCE_RECONCILIATION.md`](../../docs/CVE_EVIDENCE_RECONCILIATION.md) for the full audit.
+
 # Forensic Security Audit & Architectural Vulnerability Report
 **Target:** SBCL (Steel Bank Common Lisp) Compiler (x86-64 Backend)
 **Subject:** Verification of Three Zero-Day Vulnerabilities: Lexical Scope Bypass, Compile-Time DoS, and Memory Corruption (Silent Patching Analysis)

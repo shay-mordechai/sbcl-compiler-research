@@ -1,0 +1,108 @@
+# CVE Evidence Reconciliation & Self-Audit Report
+
+**Author:** Shay Mordechai  
+**Date:** December 3, 2026  
+**Target Software:** Steel Bank Common Lisp (SBCL)  
+**Affected Reserved IDs:** `CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`  
+**Status:** Withdrawn / Rejected Prior to Publication  
+
+---
+
+## 1. Executive Summary
+
+In January 2026, three CVE IDs were requested from MITRE based on initial fuzzing and manual analysis performed on SBCL 2.3.2 (Windows) in July 2025. On December 2, 2026, MITRE assigned three **RESERVED** identifiers (`CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`).
+
+Prior to requesting public CVE publication, a pre-publication verification and root-cause audit was conducted on native Linux across both the reported baseline version (**SBCL 2.3.2**) and the current upstream release (**SBCL 2.6.10**), alongside a code review of the custom fuzzing harness (`fuzzer/harness.py`) and all 18 preserved PoC/exploration test cases in this repository.
+
+This audit determined that **none of the preserved artifacts in this repository demonstrate valid security vulnerabilities in SBCL**:
+1. **Two findings (`CVE-2026-140755`, `CVE-2026-140756`)** were false positives caused by a crash-oracle defect in `fuzzer/harness.py` that misclassified handled Common Lisp runtime/syntax conditions (`exit code 1`) as native memory or stack crashes.
+2. **One finding (`CVE-2026-140757`)** was disproved during differential testing (published June 2026) and confirmed to reflect **intended ANSI Common Lisp semantics**, in which macro functions execute during compilation within the host Lisp image without a security sandbox.
+3. **Upstream Git Attribution Review:** Reviewing `differential_verification/upstream_source_review/potential_zero_days_git_history.txt` confirmed that early-2026 compiler commits previously suspected of being silent patches were independent upstream changes (e.g., commit `08ef974aa4f` was explicitly attributed to *Eric Marsden*, and commit `45265d0aa46` resolved Launchpad bug `lp#1490345`).
+
+In accordance with responsible vulnerability research standards, formal withdrawal requests have been submitted to both MITRE and Israel National CERT (CERT-IL Ref #11265) prior to CVE publication.
+
+---
+
+## 2. Root Cause of Fuzzing False Positives (Crash Oracle Defect)
+
+During the audit of `fuzzer/harness.py`, the following crash-classification logic was identified:
+
+```python
+# Defect in fuzzer/harness.py (original implementation)
+if result['return_code'] != 0 and not result['timed_out']:
+    result['crashed'] = True
+
+```
+
+### Technical Impact of the Defect
+
+When SBCL runs in batch/non-interactive mode (`--non-interactive` / `--disable-debugger`), **any unhandled Common Lisp condition** (such as a syntax error, unbound variable, or invalid keyword argument) prints a Lisp backtrace and terminates cleanly with **Exit Code `1**`.
+
+Because the test harness treated every non-zero exit code as a native process crash—rather than distinguishing OS-level fatal signals (`SIGSEGV`, `SIGABRT`, `SIGBUS` on POSIX or `0xC0000005` Access Violation on Windows)—invalid PoC inputs generated during fuzzing were falsely archived under `results/crashes/`.
+
+*Note on Platform Scope:* Original fuzzing runs were executed on Windows (`SBCL 2.3.2`), whereas re-verification was performed on Linux (`SBCL 2.3.2` and `SBCL 2.6.10`). No Windows native crash dumps (`NTSTATUS` exception logs) exist in the repository; all preserved PoC files fail at the Lisp reader/evaluator layer before platform-specific native code generation.
+
+---
+
+## 3. Per-CVE Technical Reconciliation
+
+### 3.1 `CVE-2026-140756` — Claimed Variable Name Parser Buffer Overflow
+
+- **Original Claim (Jan 2026):** Compiling source code with variable names exceeding 50,000 characters causes a buffer overflow, immediate memory corruption, and process termination.
+- **Verification Findings (SBCL 2.3.2 & SBCL 2.6.10):**
+- Executing `test_cases/large_variable_test.lisp` failed identically on both **SBCL 2.3.2** and **SBCL 2.6.10** with:
+`Unhandled SB-INT:SIMPLE-PROGRAM-ERROR: odd number of &KEY arguments` (Exit Code `1`).
+- **Root Cause:** The PoC called `(make-string 50000 #\x)` without the required `:initial-element` keyword argument. The compiler rejected malformed Lisp code cleanly before constructing a long identifier.
+- **Corrected Compilation Control Test (`compile-file` + `load`):** Generating valid Lisp source files containing 50,000-character and 500,000-character symbol identifiers and compiling them via `(compile-file ...)` followed by `(load ...)` succeeded cleanly on SBCL 2.6.10 with **Exit Code `0**` and no memory corruption:
+```text
+; wrote /tmp/long_ident_500000.fasl
+Compiled & loaded 500000 chars: 42
+compile-file 500k exit: 0
+
+```
+
+
+
+
+- **Disposition:** **False Positive (Invalid PoC + Oracle Defect). Withdrawn.**
+
+---
+
+### 3.2 `CVE-2026-140755` — Claimed Macro Expansion Engine Stack Exhaustion
+
+- **Original Claim (Jan 2026):** The macro expansion engine fails to enforce recursion limits, leading to a stack overflow crash (DoS).
+- **Verification Findings (SBCL 2.3.2 & SBCL 2.6.10):**
+- Executing `test_cases/deep_nesting_stack.lisp` expanded all 50 levels on both **SBCL 2.3.2** and **SBCL 2.6.10** and exited with:
+`Unhandled UNBOUND-VARIABLE: The variable DONE is unbound.` (Exit Code `1`).
+- **Root Cause:** The PoC's base case evaluated an unquoted symbol `DONE` instead of a literal value. No stack exhaustion occurred; the non-zero exit code was misclassified by `harness.py`.
+- **Unbounded Recursion Control Test:** Testing an actual nested recursive macro `(defmacro inf-macro (x) `(1+ (inf-macro ,x)))` confirmed that SBCL catches control-stack exhaustion via its guard-page condition handler (`SB-KERNEL::CONTROL-STACK-EXHAUSTED`, Exit Code `1`) as a handled Lisp condition rather than suffering uncontrolled memory corruption. Common Lisp macros are Turing-complete compile-time functions, so non-terminating macro expansion is expected resource exhaustion in user code.
+
+
+- **Disposition:** **False Positive / Expected Behavior. Withdrawn.**
+
+---
+
+### 3.3 `CVE-2026-140757` — Claimed Lexical Isolation Bypass via `proclaim`
+
+- **Original Claim (Jan 2026):** A crafted Lisp macro using `proclaim` globally alters symbol flags to bypass lexical scope isolation.
+- **Verification Findings (SBCL 1.4.3, 2.3.2, & 2.6.10):**
+- Differential verification across legacy (`SBCL 1.4.3`), baseline (`SBCL 2.3.2`), and modern (`SBCL 2.6.10`) builds proved that the behavior is identical across versions and unaffected by upstream thread-safety patches in `cell.lisp` (`dynbind` / `pseudo-atomic`).
+- **Architectural Reality:** Under the ANSI Common Lisp specification, macro functions execute during compilation (`macroexpand` / `compile-file`) within the same Lisp environment as the compiler. Lexical scope is a language scoping rule rather than a security sandbox against compile-time macro code.
+- **Security Relevance (Non-CVE):** While not a compiler defect, this behavior represents an important **supply-chain trust boundary**: compiling untrusted third-party Lisp packages in CI/CD pipelines executes their macros with full host privileges at build time.
+
+
+- **Disposition:** **Intended Behavior per ANSI Common Lisp Specification. Withdrawn.**
+
+---
+
+## 4. Comprehensive Sweep Across All Repository Test Cases
+
+All 18 `.lisp` files under `test_cases/` and `research/explorations/` were executed under verification. Zero native OS signals (`SIGSEGV`, `SIGABRT`, `SIGBUS`) or memory corruption events occurred; every non-zero exit resulted from handled Lisp conditions (`SIMPLE-PROGRAM-ERROR`, `UNBOUND-VARIABLE`, `UNDEFINED-FUNCTION`, or `INPUT-ERROR-IN-LOAD`).
+
+---
+
+## 5. Lessons Learned & Engineering Remediations
+
+1. **Strict Crash Oracles:** `fuzzer/harness.py` has been updated to separate handled Lisp exceptions (`exit code 1`) from native OS crash signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, or Windows `NTSTATUS` exceptions).
+2. **Differential & Specification Verification:** Always test against the exact target baseline and review language specifications before requesting CVE assignment.
+3. **Supply-Chain Value Remains Valid:** Although no CVEs apply to SBCL itself, the documented macro execution trust model remains directly applicable to hardening Lisp CI/CD build pipelines.
