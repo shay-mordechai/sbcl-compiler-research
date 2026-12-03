@@ -4,7 +4,7 @@
 **Date:** December 3, 2026  
 **Target Software:** Steel Bank Common Lisp (SBCL)  
 **Affected Reserved IDs:** `CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757`  
-**Status:** Pending Withdrawal / Rejection Prior to Publication  
+**Status:** Withdrawal Submitted / Rejection Prior to Publication  
 
 ---
 
@@ -19,7 +19,7 @@ This audit determined that **none of the preserved artifacts in this repository 
 2. **One finding (`CVE-2026-140757`)** was re-evaluated via differential testing (and analyzed in the researcher's June 2026 write-up) and confirmed to reflect **intended ANSI Common Lisp semantics**, in which macro functions execute during compilation within the host Lisp image without a security sandbox.
 3. **Upstream Git Attribution Review:** Reviewing `differential_verification/upstream_source_review/potential_zero_days_git_history.txt` confirmed that early-2026 compiler commits previously suspected of being silent patches were independent upstream changes (e.g., commit `08ef974aa4f` was explicitly attributed to *Eric Marsden*, and commit `45265d0aa46` resolved Launchpad bug `lp#1490345`).
 
-In accordance with responsible vulnerability research standards, formal withdrawal requests are being submitted to MITRE and Israel National CERT (CERT-IL Ref #11265) prior to CVE publication.
+In accordance with responsible vulnerability research standards, formal withdrawal requests have been submitted to MITRE and Israel National CERT (CERT-IL Ref #11265) prior to CVE publication.
 
 ---
 
@@ -66,7 +66,7 @@ compile-file 500k exit: 0
 
 
 
-- **Disposition:** **False Positive (Invalid PoC + Oracle Defect). Pending Withdrawal.**
+- **Disposition:** **False Positive (Invalid PoC + Oracle Defect). Withdrawal Submitted.**
 
 ---
 
@@ -80,7 +80,7 @@ compile-file 500k exit: 0
 - **Unbounded Recursion Control Test (verified on SBCL 2.6.10 Linux, `--control-stack-size 1`):** Testing an actual nested recursive macro `(defmacro inf-macro (x) `(1+ (inf-macro ,x)))` confirmed that SBCL catches control-stack exhaustion via its guard-page condition handler (`SB-KERNEL::CONTROL-STACK-EXHAUSTED`, Exit Code `1`) as a handled Lisp condition rather than suffering uncontrolled memory corruption. Common Lisp macros are Turing-complete compile-time functions, so non-terminating macro expansion is expected resource exhaustion in user code.
 
 
-- **Disposition:** **False Positive / Expected Behavior. Pending Withdrawal.**
+- **Disposition:** **False Positive / Expected Behavior. Withdrawal Submitted.**
 
 ---
 
@@ -94,7 +94,7 @@ compile-file 500k exit: 0
 - **Security Relevance (Non-CVE):** While not a compiler defect, this behavior represents a practical **supply-chain trust boundary**: compiling untrusted third-party Lisp packages in CI/CD pipelines executes their macros with host privileges at build time.
 
 
-- **Disposition:** **Intended Behavior per ANSI Common Lisp Semantics. Pending Withdrawal.**
+- **Disposition:** **Intended Behavior per ANSI Common Lisp Semantics. Withdrawal Submitted.**
 
 ---
 

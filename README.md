@@ -81,7 +81,7 @@ Differential testing confirmed that upstream commits did not change macro-level 
 | Apr 2, 2026 | Email sent to `sbcl-bugs` mailing list (placed in moderation queue) |
 | May 25, 2026 | Repository made public; differential testing confirms `SBCL 1.4.3` vs `SBCL 2.5.9` parity |
 | Dec 2, 2026 | MITRE assigns Reserved IDs: `CVE-2026-140755`, `CVE-2026-140756`, `CVE-2026-140757` |
-| Dec 3, 2026 | Pre-publication self-audit completed (`SBCL 2.3.2` & `2.6.10`); crash-oracle defect fixed in `fuzzer/harness.py`; CVE withdrawal pending |
+| Dec 3, 2026 | Pre-publication self-audit completed (`SBCL 2.3.2` & `2.6.10`); crash-oracle defect fixed in `fuzzer/harness.py`; CVE withdrawal submitted to MITRE and CERT-IL |
 
 ---
 
